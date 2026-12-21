@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Inter, JetBrains_Mono, Plus_Jakarta_Sans } from "next/font/google";
+import { AuthProvider } from "@/lib/auth-context";
 import "./globals.css";
 
 const plusJakarta = Plus_Jakarta_Sans({
@@ -19,8 +20,9 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "KIT School System",
-  description: "Kirirom Institute of Technology — Campus Schedule, Feedback & Admin Portal",
+  title: "KIT HRMS — Human Resource Management System",
+  description:
+    "Kirirom Institute of Technology — Team 9 Human Resource Management System (Admin, People, Setup & Workflows)",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
@@ -30,7 +32,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       className={`${plusJakarta.variable} ${inter.variable} ${jetbrainsMono.variable} h-full antialiased`}
     >
       <body className="min-h-full flex flex-col bg-[var(--color-bg-canvas)] text-[var(--color-text-primary)] font-sans">
-        {children}
+        <AuthProvider>{children}</AuthProvider>
       </body>
     </html>
   );
