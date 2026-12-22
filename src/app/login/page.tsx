@@ -2,11 +2,11 @@
 
 import * as React from "react";
 import Image from "next/image";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { Button } from "@/components/common/Button";
 import { Input, Select } from "@/components/common/Input";
 import { ROLE_LABELS, useAuth } from "@/lib/auth-context";
-import { getDefaultRouteForRoles } from "@/lib/routes";
+import { canAccessHrmsRoute, getDefaultRouteForRoles } from "@/lib/routes";
 import type { HrmsRole } from "@/types/contracts";
 
 const ROLE_OPTIONS = (Object.keys(ROLE_LABELS) as HrmsRole[]).map((role) => ({
@@ -14,13 +14,23 @@ const ROLE_OPTIONS = (Object.keys(ROLE_LABELS) as HrmsRole[]).map((role) => ({
   label: ROLE_LABELS[role],
 }));
 
-export default function LoginPage() {
+function getSafeNextPath(rawNext: string | null): string | null {
+  if (!rawNext || !rawNext.startsWith("/") || rawNext.startsWith("//")) {
+    return null;
+  }
+  return rawNext;
+}
+
+function LoginFormContent() {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const { signInAsRole } = useAuth();
   const [email, setEmail] = React.useState("sokha.chan@kit.edu.kh");
   const [password, setPassword] = React.useState("••••••••");
   const [selectedRole, setSelectedRole] = React.useState<HrmsRole>("superAdmin");
   const [error, setError] = React.useState<string | null>(null);
+
+  const safeNext = getSafeNextPath(searchParams.get("next"));
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -30,7 +40,12 @@ export default function LoginPage() {
     }
     setError(null);
     signInAsRole(selectedRole);
-    router.push(getDefaultRouteForRoles([selectedRole]));
+
+    if (safeNext && canAccessHrmsRoute([selectedRole], safeNext)) {
+      router.push(safeNext);
+    } else {
+      router.push(getDefaultRouteForRoles([selectedRole]));
+    }
   };
 
   return (
@@ -51,10 +66,16 @@ export default function LoginPage() {
               KIT HRMS Sign In
             </h1>
             <p className="text-xs text-[var(--color-text-muted)]">
-              University Identity & Role-Based Redirect
+              University Identity &amp; Role-Based Redirect
             </p>
           </div>
         </div>
+
+        {safeNext ? (
+          <p className="mb-4 rounded-[var(--radius-md)] bg-[var(--color-brand-tint)] px-3 py-2 text-xs text-[var(--color-brand-primary)]">
+            Sign in to continue to <span className="font-mono font-semibold">{safeNext}</span>.
+          </p>
+        ) : null}
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <Input
@@ -92,5 +113,19 @@ export default function LoginPage() {
         </form>
       </div>
     </div>
+  );
+}
+
+export default function LoginPage() {
+  return (
+    <React.Suspense
+      fallback={
+        <div className="flex min-h-screen items-center justify-center text-sm text-[var(--color-text-muted)]">
+          Loading sign-in...
+        </div>
+      }
+    >
+      <LoginFormContent />
+    </React.Suspense>
   );
 }

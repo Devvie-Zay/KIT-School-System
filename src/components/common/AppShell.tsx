@@ -101,6 +101,23 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const [isMobileMenuOpen, setIsMobileMenuOpen] = React.useState(false);
 
+  React.useEffect(() => {
+    if (!isMobileMenuOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setIsMobileMenuOpen(false);
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [isMobileMenuOpen]);
+
+  const activeNavItem = React.useMemo(
+    () =>
+      HRMS_NAV_ITEMS.find(
+        (item) => pathname === item.href || pathname.startsWith(`${item.href}/`)
+      ),
+    [pathname]
+  );
+
   const visibleItems = React.useMemo(() => {
     if (!user) return [];
     return HRMS_NAV_ITEMS.filter((item) => hasAnyRole(user.roles, item.allowedRoles));
@@ -180,8 +197,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       {user ? (
         <div className="border-t border-white/10 p-4">
-          <p className="truncate text-sm font-semibold text-white">{user.fullName}</p>
-          <p className="truncate text-xs text-[var(--color-green-200)]">{user.email}</p>
+          <div className="flex items-center justify-between gap-2">
+            <p className="truncate text-sm font-semibold text-white">{user.fullName}</p>
+            <span className="shrink-0 rounded-full bg-white/15 px-2 py-0.5 text-[10px] font-semibold text-[var(--color-green-100)]">
+              {ROLE_LABELS[currentRole]}
+            </span>
+          </div>
+          <p className="mt-0.5 truncate text-xs text-[var(--color-green-200)]">{user.email}</p>
         </div>
       ) : null}
     </div>
@@ -222,10 +244,19 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <line x1="3" y1="18" x2="21" y2="18" />
               </svg>
             </button>
-            <span className="text-sm font-medium text-[var(--color-text-muted)]">
-              KIT University Management System /{" "}
-              <strong className="font-semibold text-[var(--color-text-primary)]">HRMS</strong>
-            </span>
+            <nav aria-label="Breadcrumb" className="text-sm font-medium text-[var(--color-text-muted)]">
+              <span>HRMS</span>
+              {activeNavItem ? (
+                <>
+                  <span className="mx-1.5">/</span>
+                  <span className="hidden sm:inline">{activeNavItem.section}</span>
+                  <span className="mx-1.5 hidden sm:inline">/</span>
+                  <strong className="font-semibold text-[var(--color-text-primary)]">
+                    {activeNavItem.label}
+                  </strong>
+                </>
+              ) : null}
+            </nav>
           </div>
 
           <div className="flex items-center gap-3">
