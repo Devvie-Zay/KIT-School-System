@@ -1,26 +1,28 @@
 @import "tailwindcss";
 
 :root {
-  /* Brand Emerald Green Scale */
-  --color-green-50: #ECFDF5;
+  /* Brand Emerald Green Scale (exact Team 9 Designer Style Guide) */
+  --color-green-50: #EBFEF7;
   --color-green-100: #D1FAE5;
   --color-green-200: #A7F3D0;
+  --color-green-400: #27E0B1;
   --color-green-500: #10B981;
   --color-green-600: #059669;
-  --color-green-700: #047857;
-  --color-green-800: #065F46;
-  --color-green-900: #064E3B;
+  --color-green-700: #00473C;
+  --color-green-800: #00382F;
+  --color-green-900: #00302A;
 
-  /* Semantic Brand Tokens (matches Figma Semantic Colors) */
+  /* Semantic Brand Tokens */
   --color-brand-primary: var(--color-green-700);
   --color-brand-primary-hover: var(--color-green-800);
-  --color-brand-accent: var(--color-green-500);
+  --color-brand-accent: var(--color-green-400);
+  --color-brand-icon-ink: var(--color-green-900);
   --color-brand-tint: var(--color-green-50);
   --color-brand-subtle: var(--color-green-100);
-  --color-brand-sidebar: var(--color-green-900);
+  --color-brand-sidebar: #FFFFFF;
 
   /* Surfaces & Text */
-  --color-bg-canvas: #F8FAFC;
+  --color-bg-canvas: #FAFAFA;
   --color-bg-surface: #FFFFFF;
   --color-bg-muted: #F1F5F9;
   --color-text-primary: #0F172A;
