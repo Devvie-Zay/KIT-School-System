@@ -3,12 +3,17 @@
 import * as React from "react";
 import Link from "next/link";
 import { Button, RoleGuard, StatusBadge } from "@/components/common";
+import { createAuditEvent } from "@/lib/audit";
+import { useAuth } from "@/lib/auth-context";
 import { PUBLIC_ROUTES } from "@/lib/routes";
+import type { AuditLogEntry, HrmsRole } from "@/types/contracts";
 import {
   INITIAL_ADMIN_ACCOUNTS,
   RBAC_MATRIX_ROWS,
   type AdminDirectoryRecord,
 } from "@/modules/admin/admin-data";
+import { DeactivateAdminModal } from "@/modules/admin/DeactivateAdminModal";
+import { EditAdminRoleDrawer } from "@/modules/admin/EditAdminRoleDrawer";
 import { InviteAdminModal } from "@/modules/admin/InviteAdminModal";
 
 type StatusFilter = "All" | "Active" | "Pending" | "Expired" | "Deactivated";
@@ -47,11 +52,34 @@ function MatrixCell({ allowed }: { allowed: boolean }) {
 }
 
 export default function AdminAccountsPage() {
+  const { user } = useAuth();
   const [accounts, setAccounts] = React.useState<AdminDirectoryRecord[]>(INITIAL_ADMIN_ACCOUNTS);
   const [activeTab, setActiveTab] = React.useState<ActiveTab>("accounts");
   const [statusFilter, setStatusFilter] = React.useState<StatusFilter>("All");
   const [searchQuery, setSearchQuery] = React.useState("");
   const [isInviteOpen, setIsInviteOpen] = React.useState(false);
+  const [editingAdmin, setEditingAdmin] = React.useState<AdminDirectoryRecord | null>(null);
+  const [deactivatingAdmin, setDeactivatingAdmin] = React.useState<AdminDirectoryRecord | null>(
+    null
+  );
+  const [auditEvents, setAuditEvents] = React.useState<AuditLogEntry[]>([]);
+  const [toastMessage, setToastMessage] = React.useState<string | null>(null);
+
+  const pushAudit = (
+    action: Parameters<typeof createAuditEvent>[0]["action"],
+    targetId: string,
+    summary: string
+  ) => {
+    const entry = createAuditEvent({
+      actor: user,
+      action,
+      targetEntity: "AdminAccount",
+      targetId,
+      summary,
+    });
+    setAuditEvents((prev) => [entry, ...prev].slice(0, 6));
+    setToastMessage(summary);
+  };
 
   const activeCount = accounts.filter((a) => a.status === "Active").length;
   const pendingCount = accounts.filter((a) => a.status === "Pending").length;
@@ -73,9 +101,15 @@ export default function AdminAccountsPage() {
 
   const handleInvite = (newAdmin: AdminDirectoryRecord) => {
     setAccounts((prev) => [newAdmin, ...prev]);
+    pushAudit(
+      "ADMIN_INVITED",
+      newAdmin.adminId,
+      `Invited ${newAdmin.fullName} as ${newAdmin.roleLabel} (72h activation link sent)`
+    );
   };
 
   const handleResendInvite = (adminId: string) => {
+    const target = accounts.find((a) => a.adminId === adminId);
     setAccounts((prev) =>
       prev.map((acc) =>
         acc.adminId === adminId
@@ -88,6 +122,70 @@ export default function AdminAccountsPage() {
           : acc
       )
     );
+    if (target) {
+      pushAudit(
+        "ADMIN_INVITE_RESENT",
+        adminId,
+        `Resent 72-hour activation link to ${target.email}`
+      );
+    }
+  };
+
+  const handleSaveRole = (updated: {
+    adminId: string;
+    role: HrmsRole;
+    roleLabel: string;
+    scope: string;
+    permissions: string[];
+  }) => {
+    const target = accounts.find((a) => a.adminId === updated.adminId);
+    setAccounts((prev) =>
+      prev.map((acc) =>
+        acc.adminId === updated.adminId
+          ? {
+              ...acc,
+              role: updated.role,
+              roleLabel: updated.roleLabel,
+              scope: updated.scope,
+              permissions: updated.permissions,
+            }
+          : acc
+      )
+    );
+    if (target) {
+      pushAudit(
+        "ADMIN_ROLE_UPDATED",
+        updated.adminId,
+        `Updated ${target.fullName} → ${updated.roleLabel} (${updated.permissions.length} permissions)`
+      );
+    }
+  };
+
+  const handleToggleDeactivate = (
+    adminId: string,
+    nextStatus: "Deactivated" | "Active",
+    reason: string
+  ) => {
+    const target = accounts.find((a) => a.adminId === adminId);
+    setAccounts((prev) =>
+      prev.map((acc) =>
+        acc.adminId === adminId
+          ? {
+              ...acc,
+              status: nextStatus,
+              lastActiveOrExpiry:
+                nextStatus === "Deactivated" ? "Deactivated just now" : "Reactivated just now",
+            }
+          : acc
+      )
+    );
+    if (target) {
+      pushAudit(
+        nextStatus === "Deactivated" ? "ADMIN_DEACTIVATED" : "ADMIN_REACTIVATED",
+        adminId,
+        `${nextStatus === "Deactivated" ? "Deactivated" : "Reactivated"} ${target.fullName} (${reason})`
+      );
+    }
   };
 
   return (
@@ -348,6 +446,41 @@ export default function AdminAccountsPage() {
                                   </button>
                                 </>
                               ) : null}
+                              <button
+                                type="button"
+                                onClick={() => setEditingAdmin(acc)}
+                                className="cursor-pointer rounded-lg px-2 py-1 text-xs font-semibold text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-muted)] hover:text-[#00302A]"
+                              >
+                                Role
+                              </button>
+                              {acc.email !== user?.email ? (
+                                <button
+                                  type="button"
+                                  title={
+                                    acc.status === "Deactivated"
+                                      ? "Reactivate admin"
+                                      : "Deactivate admin"
+                                  }
+                                  aria-label={
+                                    acc.status === "Deactivated"
+                                      ? `Reactivate ${acc.fullName}`
+                                      : `Deactivate ${acc.fullName}`
+                                  }
+                                  onClick={() => setDeactivatingAdmin(acc)}
+                                  className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-[var(--color-border-default)] text-[var(--color-text-muted)] hover:border-red-200 hover:bg-[var(--color-status-danger-bg)] hover:text-[var(--color-status-danger)]"
+                                >
+                                  <svg
+                                    className="h-3.5 w-3.5"
+                                    viewBox="0 0 24 24"
+                                    fill="none"
+                                    stroke="currentColor"
+                                    strokeWidth="2"
+                                  >
+                                    <circle cx="12" cy="12" r="9" />
+                                    <line x1="5.6" y1="5.6" x2="18.4" y2="18.4" />
+                                  </svg>
+                                </button>
+                              ) : null}
                             </div>
                           </td>
                         </tr>
@@ -412,12 +545,72 @@ export default function AdminAccountsPage() {
           </section>
         )}
 
+        {/* Recent Session Audit Events (FR-ADM-006) */}
+        {auditEvents.length > 0 ? (
+          <section className="rounded-2xl border border-[var(--color-border-default)] bg-white p-5 shadow-xs">
+            <div className="mb-3 flex items-center justify-between">
+              <h2 className="text-sm font-bold text-[#00302A]">
+                Recent Admin Audit Events (FR-ADM-006)
+              </h2>
+              <span className="font-mono text-[11px] text-[var(--color-text-muted)]">
+                {auditEvents.length} recorded this session
+              </span>
+            </div>
+            <ul className="divide-y divide-[var(--color-border-default)] text-xs">
+              {auditEvents.map((ev) => (
+                <li key={ev.auditId} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                  <div className="flex items-center gap-2">
+                    <span className="rounded bg-[var(--color-brand-tint)] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[var(--color-brand-primary)]">
+                      {ev.action}
+                    </span>
+                    <span className="text-[var(--color-text-primary)]">{ev.summary}</span>
+                  </div>
+                  <span className="font-mono text-[11px] text-[var(--color-text-muted)]">
+                    by {ev.actorName}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ) : null}
+
         <InviteAdminModal
           isOpen={isInviteOpen}
           existingEmails={accounts.map((a) => a.email)}
           onClose={() => setIsInviteOpen(false)}
           onInvite={handleInvite}
         />
+
+        <EditAdminRoleDrawer
+          admin={editingAdmin}
+          isCurrentUser={editingAdmin?.email === user?.email}
+          onClose={() => setEditingAdmin(null)}
+          onSave={handleSaveRole}
+        />
+
+        <DeactivateAdminModal
+          admin={deactivatingAdmin}
+          onClose={() => setDeactivatingAdmin(null)}
+          onConfirm={handleToggleDeactivate}
+        />
+
+        {toastMessage ? (
+          <div
+            role="status"
+            className="fixed right-5 bottom-5 z-50 flex items-center gap-3 rounded-xl bg-[#00302A] px-4 py-3 text-xs text-white shadow-lg"
+          >
+            <span className="h-2 w-2 rounded-full bg-[var(--color-brand-accent)]" />
+            <span>{toastMessage}</span>
+            <button
+              type="button"
+              aria-label="Dismiss notification"
+              onClick={() => setToastMessage(null)}
+              className="ml-2 cursor-pointer text-emerald-200/70 hover:text-white"
+            >
+              ✕
+            </button>
+          </div>
+        ) : null}
       </div>
     </RoleGuard>
   );

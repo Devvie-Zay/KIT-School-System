@@ -23,6 +23,7 @@ function ActivateAccountForm({
   const [confirmPassword, setConfirmPassword] = React.useState("");
   const [error, setError] = React.useState<string | null>(null);
   const [showToast, setShowToast] = React.useState(false);
+  const [resendRequested, setResendRequested] = React.useState(false);
 
   const handleActivate = (e: React.FormEvent) => {
     e.preventDefault();
@@ -113,9 +114,26 @@ function ActivateAccountForm({
             </h1>
             <p className="text-xs leading-relaxed text-[var(--color-text-secondary)]">
               {linkState === "expired"
-                ? "This 72-hour secure invitation link has expired. Contact a Super Admin to resend a new activation link."
+                ? "This 72-hour secure invitation link has expired. Request a fresh invitation from a Super Admin to complete activation."
                 : "This invitation token has already been used to activate an administrator account."}
             </p>
+
+            {linkState === "expired" ? (
+              resendRequested ? (
+                <div className="rounded-xl border border-emerald-200 bg-[var(--color-brand-tint)] p-3 text-xs font-medium text-[var(--color-brand-primary)]">
+                  New invitation request sent to Super Admin. Check your KIT email once reissued.
+                </div>
+              ) : (
+                <Button
+                  type="button"
+                  variant="primary"
+                  className="w-full"
+                  onClick={() => setResendRequested(true)}
+                >
+                  Request New Invitation Link
+                </Button>
+              )
+            ) : null}
 
             <div className="flex items-center justify-between pt-2 text-xs">
               <button
