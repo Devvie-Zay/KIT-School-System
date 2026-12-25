@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { Button, RoleGuard, StatusBadge } from "@/components/common";
+import { Button, DataTable, RoleGuard, StatusBadge, type DataTableColumn } from "@/components/common";
 import { createAuditEvent } from "@/lib/audit";
 import { useAuth } from "@/lib/auth-context";
 import { PUBLIC_ROUTES } from "@/lib/routes";
@@ -65,6 +65,12 @@ export default function AdminAccountsPage() {
   const [auditEvents, setAuditEvents] = React.useState<AuditLogEntry[]>([]);
   const [toastMessage, setToastMessage] = React.useState<string | null>(null);
 
+  React.useEffect(() => {
+    if (!toastMessage) return;
+    const timer = window.setTimeout(() => setToastMessage(null), 4500);
+    return () => window.clearTimeout(timer);
+  }, [toastMessage]);
+
   const pushAudit = (
     action: Parameters<typeof createAuditEvent>[0]["action"],
     targetId: string,
@@ -85,19 +91,21 @@ export default function AdminAccountsPage() {
   const pendingCount = accounts.filter((a) => a.status === "Pending").length;
   const expiredCount = accounts.filter((a) => a.status === "Expired").length;
 
-  const filteredAccounts = React.useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return accounts.filter((acc) => {
-      if (statusFilter !== "All" && acc.status !== statusFilter) return false;
-      if (!q) return true;
-      return (
-        acc.fullName.toLowerCase().includes(q) ||
-        acc.email.toLowerCase().includes(q) ||
-        acc.roleLabel.toLowerCase().includes(q) ||
-        acc.scope.toLowerCase().includes(q)
-      );
-    });
-  }, [accounts, statusFilter, searchQuery]);
+  const statusFilteredAccounts = React.useMemo(() => {
+    if (statusFilter === "All") return accounts;
+    return accounts.filter((acc) => acc.status === statusFilter);
+  }, [accounts, statusFilter]);
+
+  const statusCounts = React.useMemo(
+    () => ({
+      All: accounts.length,
+      Active: activeCount,
+      Pending: pendingCount,
+      Expired: expiredCount,
+      Deactivated: accounts.filter((a) => a.status === "Deactivated").length,
+    }),
+    [accounts, activeCount, pendingCount, expiredCount]
+  );
 
   const handleInvite = (newAdmin: AdminDirectoryRecord) => {
     setAccounts((prev) => [newAdmin, ...prev]);
@@ -302,195 +310,235 @@ export default function AdminAccountsPage() {
 
         {/* Tab 1: Admin Accounts Table */}
         {activeTab === "accounts" ? (
-          <section className="overflow-hidden rounded-2xl border border-[var(--color-border-default)] bg-white shadow-xs">
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--color-border-default)] px-5 py-4">
+          <DataTable<AdminDirectoryRecord>
+            data={statusFilteredAccounts}
+            getRowId={(acc) => acc.adminId}
+            minWidthClassName="min-w-[820px]"
+            pageSize={10}
+            pageSizeOptions={[5, 10, 25]}
+            searchQuery={searchQuery}
+            onSearchChange={setSearchQuery}
+            searchPlaceholder="Search admin name, email, role..."
+            searchAriaLabel="Search administrators"
+            searchFilter={(acc, q) =>
+              acc.fullName.toLowerCase().includes(q) ||
+              acc.email.toLowerCase().includes(q) ||
+              acc.roleLabel.toLowerCase().includes(q) ||
+              acc.scope.toLowerCase().includes(q)
+            }
+            toolbarLeft={
               <div className="flex flex-wrap items-center gap-1.5">
                 {STATUS_FILTERS.map((filter) => {
                   const active = statusFilter === filter;
+                  const count = statusCounts[filter];
                   return (
                     <button
                       key={filter}
                       type="button"
                       onClick={() => setStatusFilter(filter)}
                       className={[
-                        "cursor-pointer rounded-full border px-3 py-1 text-xs font-semibold transition-colors",
+                        "inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition-colors",
                         active
                           ? "border-transparent bg-[var(--color-brand-accent)] text-[#043B2C]"
                           : "border-[var(--color-border-default)] bg-white text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-muted)]",
                       ].join(" ")}
                     >
-                      {filter}
+                      <span>{filter}</span>
+                      <span
+                        className={[
+                          "rounded-full px-1.5 py-0.2 text-[10px]",
+                          active
+                            ? "bg-[#043B2C]/12 text-[#043B2C]"
+                            : "bg-[var(--color-bg-muted)] text-[var(--color-text-muted)]",
+                        ].join(" ")}
+                      >
+                        {count}
+                      </span>
                     </button>
                   );
                 })}
               </div>
-              <input
-                type="search"
-                aria-label="Search administrators"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search admin name, email, role..."
-                className="min-h-[38px] w-full rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-canvas)] px-3.5 text-xs text-[var(--color-text-primary)] placeholder:text-[var(--color-text-muted)] focus:border-[var(--color-brand-primary)] focus:outline-none sm:w-64"
-              />
-            </div>
-
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[820px] text-left text-sm">
-                <thead>
-                  <tr className="border-b border-[var(--color-border-default)] bg-[var(--color-bg-canvas)] text-[11px] font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">
-                    <th className="px-5 py-3">Administrator</th>
-                    <th className="px-4 py-3">Role &amp; Scope</th>
-                    <th className="px-4 py-3">Permissions</th>
-                    <th className="px-4 py-3">Status</th>
-                    <th className="px-4 py-3">Last Active / Expiry</th>
-                    <th className="px-5 py-3 text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[var(--color-border-default)]">
-                  {filteredAccounts.length === 0 ? (
-                    <tr>
-                      <td
-                        colSpan={6}
-                        className="px-5 py-10 text-center text-sm text-[var(--color-text-muted)]"
+            }
+            emptyTitle="No administrator accounts found"
+            emptyDescription="No administrator accounts match the current status filter or search query."
+            emptyAction={
+              statusFilter !== "All" || searchQuery ? (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => {
+                    setStatusFilter("All");
+                    setSearchQuery("");
+                  }}
+                >
+                  Reset Filters
+                </Button>
+              ) : undefined
+            }
+            columns={
+              [
+                {
+                  id: "fullName",
+                  header: "Administrator",
+                  sortable: true,
+                  sortValue: (acc) => acc.fullName,
+                  cell: (acc) => (
+                    <div className="flex items-center gap-3">
+                      <span
+                        className={[
+                          "flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-xs font-bold",
+                          acc.status === "Active"
+                            ? "bg-[var(--color-brand-accent)]/25 text-[var(--color-brand-primary)]"
+                            : "bg-[var(--color-bg-muted)] text-[var(--color-text-secondary)]",
+                        ].join(" ")}
                       >
-                        No administrator accounts match the current filter.
-                      </td>
-                    </tr>
-                  ) : (
-                    filteredAccounts.map((acc) => {
-                      const shownPerms = acc.permissions.slice(0, 3);
-                      const extraCount = acc.permissions.length - shownPerms.length;
-                      return (
-                        <tr key={acc.adminId} className="hover:bg-[var(--color-bg-canvas)]/60">
-                          <td className="px-5 py-4">
-                            <div className="flex items-center gap-3">
-                              <span
-                                className={[
-                                  "flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-xs font-bold",
-                                  acc.status === "Active"
-                                    ? "bg-[var(--color-brand-accent)]/25 text-[var(--color-brand-primary)]"
-                                    : "bg-[var(--color-bg-muted)] text-[var(--color-text-secondary)]",
-                                ].join(" ")}
-                              >
-                                {getInitials(acc.fullName)}
-                              </span>
-                              <div>
-                                <p className="font-semibold text-[var(--color-text-primary)]">
-                                  {acc.fullName}
-                                </p>
-                                <p className="text-xs text-[var(--color-text-muted)]">{acc.email}</p>
-                              </div>
-                            </div>
-                          </td>
-                          <td className="px-4 py-4">
-                            <p className="font-semibold text-[var(--color-brand-primary)]">
-                              {acc.roleLabel}
-                            </p>
-                            <p className="text-xs text-[var(--color-text-muted)]">{acc.scope}</p>
-                          </td>
-                          <td className="px-4 py-4">
-                            <div className="flex max-w-[220px] flex-wrap gap-1.5">
-                              {shownPerms.map((p) => (
-                                <span
-                                  key={p}
-                                  className="rounded-md border border-emerald-200 bg-[var(--color-brand-tint)] px-2 py-0.5 text-[11px] font-medium text-[var(--color-brand-primary)]"
-                                >
-                                  {p}
-                                </span>
-                              ))}
-                              {extraCount > 0 ? (
-                                <span className="rounded-md bg-[var(--color-bg-muted)] px-2 py-0.5 text-[11px] font-semibold text-[var(--color-text-muted)]">
-                                  +{extraCount}
-                                </span>
-                              ) : null}
-                            </div>
-                          </td>
-                          <td className="px-4 py-4">
-                            <StatusBadge status={acc.status} />
-                          </td>
-                          <td className="px-4 py-4 text-xs">
-                            <span
-                              className={
-                                acc.isExpiryHighlight
-                                  ? "font-medium text-[var(--color-status-warning)]"
-                                  : "text-[var(--color-text-secondary)]"
-                              }
-                            >
-                              {acc.lastActiveOrExpiry}
-                            </span>
-                          </td>
-                          <td className="px-5 py-4 text-right">
-                            <div className="inline-flex items-center gap-2">
-                              {acc.status === "Pending" ? (
-                                <Link
-                                  href={`${PUBLIC_ROUTES.ACTIVATE}?state=valid&token=${acc.invitationToken ?? "KIT-INV-72H"}`}
-                                  className="rounded-lg border border-[var(--color-border-strong)] bg-white px-2.5 py-1 text-xs font-semibold text-[var(--color-text-primary)] hover:bg-[var(--color-bg-muted)]"
-                                >
-                                  Open Link
-                                </Link>
-                              ) : null}
-                              {acc.status === "Expired" ? (
-                                <>
-                                  <Link
-                                    href={`${PUBLIC_ROUTES.ACTIVATE}?state=expired&token=${acc.invitationToken ?? "KIT-INV-EXP"}`}
-                                    className="text-xs font-semibold text-[var(--color-text-muted)] hover:underline"
-                                  >
-                                    Expired UI
-                                  </Link>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleResendInvite(acc.adminId)}
-                                    className="cursor-pointer rounded-lg border border-emerald-200 bg-[var(--color-brand-tint)] px-2.5 py-1 text-xs font-semibold text-[var(--color-brand-primary)] hover:bg-[var(--color-brand-subtle)]"
-                                  >
-                                    Resend
-                                  </button>
-                                </>
-                              ) : null}
-                              <button
-                                type="button"
-                                onClick={() => setEditingAdmin(acc)}
-                                className="cursor-pointer rounded-lg px-2 py-1 text-xs font-semibold text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-muted)] hover:text-[#00302A]"
-                              >
-                                Role
-                              </button>
-                              {acc.email !== user?.email ? (
-                                <button
-                                  type="button"
-                                  title={
-                                    acc.status === "Deactivated"
-                                      ? "Reactivate admin"
-                                      : "Deactivate admin"
-                                  }
-                                  aria-label={
-                                    acc.status === "Deactivated"
-                                      ? `Reactivate ${acc.fullName}`
-                                      : `Deactivate ${acc.fullName}`
-                                  }
-                                  onClick={() => setDeactivatingAdmin(acc)}
-                                  className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-[var(--color-border-default)] text-[var(--color-text-muted)] hover:border-red-200 hover:bg-[var(--color-status-danger-bg)] hover:text-[var(--color-status-danger)]"
-                                >
-                                  <svg
-                                    className="h-3.5 w-3.5"
-                                    viewBox="0 0 24 24"
-                                    fill="none"
-                                    stroke="currentColor"
-                                    strokeWidth="2"
-                                  >
-                                    <circle cx="12" cy="12" r="9" />
-                                    <line x1="5.6" y1="5.6" x2="18.4" y2="18.4" />
-                                  </svg>
-                                </button>
-                              ) : null}
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </section>
+                        {getInitials(acc.fullName)}
+                      </span>
+                      <div>
+                        <p className="font-semibold text-[var(--color-text-primary)]">
+                          {acc.fullName}
+                        </p>
+                        <p className="text-xs text-[var(--color-text-muted)]">{acc.email}</p>
+                      </div>
+                    </div>
+                  ),
+                },
+                {
+                  id: "roleLabel",
+                  header: "Role & Scope",
+                  sortable: true,
+                  sortValue: (acc) => acc.roleLabel,
+                  cell: (acc) => (
+                    <div>
+                      <p className="font-semibold text-[var(--color-brand-primary)]">
+                        {acc.roleLabel}
+                      </p>
+                      <p className="text-xs text-[var(--color-text-muted)]">{acc.scope}</p>
+                    </div>
+                  ),
+                },
+                {
+                  id: "permissions",
+                  header: "Permissions",
+                  cell: (acc) => {
+                    const shownPerms = acc.permissions.slice(0, 3);
+                    const extraCount = acc.permissions.length - shownPerms.length;
+                    return (
+                      <div className="flex max-w-[220px] flex-wrap gap-1.5">
+                        {shownPerms.map((p) => (
+                          <span
+                            key={p}
+                            className="rounded-md border border-emerald-200 bg-[var(--color-brand-tint)] px-2 py-0.5 text-[11px] font-medium text-[var(--color-brand-primary)]"
+                          >
+                            {p}
+                          </span>
+                        ))}
+                        {extraCount > 0 ? (
+                          <span className="rounded-md bg-[var(--color-bg-muted)] px-2 py-0.5 text-[11px] font-semibold text-[var(--color-text-muted)]">
+                            +{extraCount}
+                          </span>
+                        ) : null}
+                      </div>
+                    );
+                  },
+                },
+                {
+                  id: "status",
+                  header: "Status",
+                  sortable: true,
+                  sortValue: (acc) => acc.status,
+                  cell: (acc) => <StatusBadge status={acc.status} />,
+                },
+                {
+                  id: "lastActiveOrExpiry",
+                  header: "Last Active / Expiry",
+                  sortable: true,
+                  sortValue: (acc) => acc.lastActiveOrExpiry,
+                  cellClassName: "text-xs",
+                  cell: (acc) => (
+                    <span
+                      className={
+                        acc.isExpiryHighlight
+                          ? "font-medium text-[var(--color-status-warning)]"
+                          : "text-[var(--color-text-secondary)]"
+                      }
+                    >
+                      {acc.lastActiveOrExpiry}
+                    </span>
+                  ),
+                },
+                {
+                  id: "actions",
+                  header: "Actions",
+                  align: "right",
+                  cell: (acc) => (
+                    <div className="inline-flex items-center gap-2">
+                      {acc.status === "Pending" ? (
+                        <Link
+                          href={`${PUBLIC_ROUTES.ACTIVATE}?state=valid&token=${acc.invitationToken ?? "KIT-INV-72H"}`}
+                          className="rounded-lg border border-[var(--color-border-strong)] bg-white px-2.5 py-1 text-xs font-semibold text-[var(--color-text-primary)] hover:bg-[var(--color-bg-muted)]"
+                        >
+                          Open Link
+                        </Link>
+                      ) : null}
+                      {acc.status === "Expired" ? (
+                        <>
+                          <Link
+                            href={`${PUBLIC_ROUTES.ACTIVATE}?state=expired&token=${acc.invitationToken ?? "KIT-INV-EXP"}`}
+                            className="text-xs font-semibold text-[var(--color-text-muted)] hover:underline"
+                          >
+                            Expired UI
+                          </Link>
+                          <button
+                            type="button"
+                            onClick={() => handleResendInvite(acc.adminId)}
+                            className="cursor-pointer rounded-lg border border-emerald-200 bg-[var(--color-brand-tint)] px-2.5 py-1 text-xs font-semibold text-[var(--color-brand-primary)] hover:bg-[var(--color-brand-subtle)]"
+                          >
+                            Resend
+                          </button>
+                        </>
+                      ) : null}
+                      <button
+                        type="button"
+                        onClick={() => setEditingAdmin(acc)}
+                        className="cursor-pointer rounded-lg px-2 py-1 text-xs font-semibold text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-muted)] hover:text-[#00302A]"
+                      >
+                        Role
+                      </button>
+                      {acc.email !== user?.email ? (
+                        <button
+                          type="button"
+                          title={
+                            acc.status === "Deactivated"
+                              ? "Reactivate admin"
+                              : "Deactivate admin"
+                          }
+                          aria-label={
+                            acc.status === "Deactivated"
+                              ? `Reactivate ${acc.fullName}`
+                              : `Deactivate ${acc.fullName}`
+                          }
+                          onClick={() => setDeactivatingAdmin(acc)}
+                          className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-[var(--color-border-default)] text-[var(--color-text-muted)] hover:border-red-200 hover:bg-[var(--color-status-danger-bg)] hover:text-[var(--color-status-danger)]"
+                        >
+                          <svg
+                            className="h-3.5 w-3.5"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="2"
+                          >
+                            <circle cx="12" cy="12" r="9" />
+                            <line x1="5.6" y1="5.6" x2="18.4" y2="18.4" />
+                          </svg>
+                        </button>
+                      ) : null}
+                    </div>
+                  ),
+                },
+              ] satisfies DataTableColumn<AdminDirectoryRecord>[]
+            }
+          />
         ) : (
           /* Tab 2: Role & Permission Matrix */
           <section className="overflow-hidden rounded-2xl border border-[var(--color-border-default)] bg-white shadow-xs">
