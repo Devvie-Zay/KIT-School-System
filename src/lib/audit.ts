@@ -8,9 +8,19 @@ export type AdminAuditAction =
   | "ADMIN_REACTIVATED"
   | "ADMIN_ACTIVATED";
 
+export type EmployeeAuditAction =
+  | "EMPLOYEE_CREATED"
+  | "EMPLOYEE_UPDATED"
+  | "EMPLOYEE_SSO_LINKED"
+  | "EMPLOYEE_SSO_UNLINKED"
+  | "EMPLOYEE_STATUS_CHANGED"
+  | "EMPLOYEE_DOCUMENT_ADDED";
+
+export type HrmsAuditAction = AdminAuditAction | EmployeeAuditAction;
+
 export function createAuditEvent(params: {
   actor: Pick<AuthUser, "userId" | "fullName"> | null;
-  action: AdminAuditAction;
+  action: HrmsAuditAction;
   targetEntity: string;
   targetId: string;
   summary: string;
