@@ -7,16 +7,26 @@ import { Button, Input, RoleGuard, Select, StatusBadge } from "@/components/comm
 import { useAuth } from "@/lib/auth-context";
 import { HRMS_ROUTES } from "@/lib/routes";
 import { AccountLinkPanel } from "@/modules/employees/AccountLinkPanel";
+import { ArchiveEmployeeModal } from "@/modules/employees/ArchiveEmployeeModal";
+import { EmployeeDocumentsPanel } from "@/modules/employees/EmployeeDocumentsPanel";
 import {
   EMPLOYMENT_TYPE_OPTIONS,
   FACULTY_DEPARTMENTS_MAP,
   getEmployeeInitials,
-  INITIAL_EMPLOYEE_DOCUMENTS,
   RELATIONSHIP_OPTIONS,
   type EmployeeDirectoryRecord,
   type UniversityUserAccount,
 } from "@/modules/employees/employee-data";
 import { useEmployeeDirectory } from "@/modules/employees/employee-store";
+import {
+  deleteEmployeeDocumentApi,
+  EmployeeApiError,
+  linkEmployeeSsoApi,
+  unlinkEmployeeSsoApi,
+  updateEmployeeApi,
+  updateEmployeeStatusApi,
+  uploadEmployeeDocumentApi,
+} from "@/services/employee-api";
 import type { StaffCategory } from "@/types/contracts";
 
 type ProfileTab = "overview" | "employment" | "documents" | "account" | "audit";
@@ -367,7 +377,7 @@ function EmploymentEditForm({
             <div className="flex min-h-[44px] items-center gap-2 rounded-[var(--radius-md)] border border-[var(--color-border-default)] bg-[var(--color-bg-canvas)] px-3.5">
               <StatusBadge status={employee.status} />
               <span className="text-xs text-[var(--color-text-muted)]">
-                Archive flow in Week 2 Thu
+                Soft-delete managed via Deactivate / Archive
               </span>
             </div>
           </div>
@@ -392,13 +402,21 @@ function EmployeeProfileContent() {
   const {
     employees,
     auditEvents,
+    documentsByEmployee,
     updateEmployeeRecord,
+    changeEmployeeStatus,
     linkEmployeeSsoAccount,
     unlinkEmployeeSsoAccount,
+    addEmployeeDocument,
+    removeEmployeeDocument,
   } = useEmployeeDirectory();
 
   const [activeTab, setActiveTab] = React.useState<ProfileTab>("overview");
   const [isEditing, setIsEditing] = React.useState(false);
+  const [isArchiveModalOpen, setIsArchiveModalOpen] = React.useState(false);
+  const [isMutating, setIsMutating] = React.useState(false);
+  const [isUploadingDoc, setIsUploadingDoc] = React.useState(false);
+  const [apiError, setApiError] = React.useState<string | null>(null);
   const [toastMessage, setToastMessage] = React.useState<string | null>(null);
 
   React.useEffect(() => {
@@ -431,29 +449,136 @@ function EmployeeProfileContent() {
     [auditEvents, employee]
   );
 
-  const docs = employee ? (INITIAL_EMPLOYEE_DOCUMENTS[employee.employeeId] ?? []) : [];
+  const docs = employee ? (documentsByEmployee[employee.employeeId] ?? []) : [];
 
-  const handleSavePatch = (patch: Partial<EmployeeDirectoryRecord>, summary: string) => {
+  const handleSavePatch = async (patch: Partial<EmployeeDirectoryRecord>, summary: string) => {
     if (!employee) return;
-    updateEmployeeRecord(employee.employeeId, patch, user, summary);
-    setIsEditing(false);
-    setToastMessage(summary);
+    setIsMutating(true);
+    setApiError(null);
+    try {
+      await updateEmployeeApi(employee.employeeId, patch);
+      updateEmployeeRecord(employee.employeeId, patch, user, summary);
+      setIsEditing(false);
+      setToastMessage(summary);
+    } catch (error) {
+      setApiError(
+        error instanceof EmployeeApiError
+          ? error.message
+          : "Failed to save employee changes. Please try again."
+      );
+    } finally {
+      setIsMutating(false);
+    }
   };
 
-  const handleLinkSso = (account: UniversityUserAccount, activateIfPending: boolean) => {
+  const handleLinkSso = async (account: UniversityUserAccount, activateIfPending: boolean) => {
     if (!employee) return;
-    linkEmployeeSsoAccount(employee.employeeId, account, activateIfPending, user);
-    setToastMessage(
-      `Linked ${employee.fullName} to sso:${account.email}${
-        activateIfPending && employee.status === "Pending" ? " (Pending → Active)" : ""
-      }`
-    );
+    setIsMutating(true);
+    setApiError(null);
+    try {
+      await linkEmployeeSsoApi(employee.employeeId, account.userId);
+      linkEmployeeSsoAccount(employee.employeeId, account, activateIfPending, user);
+      setToastMessage(
+        `Linked ${employee.fullName} to sso:${account.email}${
+          activateIfPending && employee.status === "Pending" ? " (Pending → Active)" : ""
+        }`
+      );
+    } catch (error) {
+      setApiError(
+        error instanceof EmployeeApiError
+          ? error.message
+          : "Failed to link university SSO account."
+      );
+    } finally {
+      setIsMutating(false);
+    }
   };
 
-  const handleUnlinkSso = () => {
+  const handleUnlinkSso = async () => {
     if (!employee) return;
-    unlinkEmployeeSsoAccount(employee.employeeId, user);
-    setToastMessage(`Unlinked university SSO account from ${employee.fullName}`);
+    setIsMutating(true);
+    setApiError(null);
+    try {
+      await unlinkEmployeeSsoApi(employee.employeeId);
+      unlinkEmployeeSsoAccount(employee.employeeId, user);
+      setToastMessage(`Unlinked university SSO account from ${employee.fullName}`);
+    } catch (error) {
+      setApiError(
+        error instanceof EmployeeApiError
+          ? error.message
+          : "Failed to unlink university SSO account."
+      );
+    } finally {
+      setIsMutating(false);
+    }
+  };
+
+  const handleConfirmStatusChange = async (
+    employeeId: string,
+    nextStatus: "Active" | "Deactivated" | "Archived",
+    reason: string,
+    unlinkSso: boolean
+  ) => {
+    if (!employee) return;
+    setIsMutating(true);
+    setApiError(null);
+    try {
+      await updateEmployeeStatusApi(employeeId, nextStatus, reason);
+      changeEmployeeStatus(employeeId, nextStatus, reason, unlinkSso, user);
+      setIsArchiveModalOpen(false);
+      setIsEditing(false);
+      setToastMessage(`Updated ${employee.fullName} status to ${nextStatus}`);
+    } catch (error) {
+      setApiError(
+        error instanceof EmployeeApiError
+          ? error.message
+          : "Failed to update employee status."
+      );
+    } finally {
+      setIsMutating(false);
+    }
+  };
+
+  const handleUploadDocument = async (payload: {
+    fileName: string;
+    documentType: string;
+  }) => {
+    if (!employee) return;
+    setIsUploadingDoc(true);
+    setApiError(null);
+    try {
+      await uploadEmployeeDocumentApi(
+        employee.employeeId,
+        payload.fileName,
+        payload.documentType
+      );
+      addEmployeeDocument(employee.employeeId, payload, user);
+      setToastMessage(`Uploaded "${payload.fileName}" (${payload.documentType})`);
+    } catch (error) {
+      setApiError(
+        error instanceof EmployeeApiError
+          ? error.message
+          : "Failed to upload employee document."
+      );
+    } finally {
+      setIsUploadingDoc(false);
+    }
+  };
+
+  const handleRemoveDocument = async (documentId: string) => {
+    if (!employee) return;
+    setApiError(null);
+    try {
+      await deleteEmployeeDocumentApi(employee.employeeId, documentId);
+      removeEmployeeDocument(employee.employeeId, documentId, user);
+      setToastMessage(`Removed document from ${employee.fullName}'s vault`);
+    } catch (error) {
+      setApiError(
+        error instanceof EmployeeApiError
+          ? error.message
+          : "Failed to remove employee document."
+      );
+    }
   };
 
   const tabs: { id: ProfileTab; label: string }[] = [
@@ -585,11 +710,24 @@ function EmployeeProfileContent() {
                 >
                   Manage Account Link
                 </Button>
+                {canEdit ? (
+                  <button
+                    type="button"
+                    disabled={isMutating}
+                    onClick={() => setIsArchiveModalOpen(true)}
+                    className="inline-flex min-h-[36px] cursor-pointer items-center justify-center rounded-[var(--radius-md)] border border-[var(--color-border-strong)] bg-white px-3.5 py-1.5 text-xs font-semibold text-[var(--color-text-primary)] transition-colors hover:border-red-200 hover:bg-[var(--color-status-danger-bg)]/60 hover:text-[var(--color-status-danger)] disabled:opacity-50"
+                  >
+                    {employee.status === "Deactivated" || employee.status === "Archived"
+                      ? "Restore / Archive"
+                      : "Deactivate / Archive"}
+                  </button>
+                ) : null}
                 {canEdit && (activeTab === "overview" || activeTab === "employment") ? (
                   <Button
                     type="button"
                     variant={isEditing ? "secondary" : "primary"}
                     size="sm"
+                    disabled={isMutating}
                     onClick={() => setIsEditing((prev) => !prev)}
                   >
                     {isEditing ? "Cancel Edit" : "Edit Details"}
@@ -597,6 +735,22 @@ function EmployeeProfileContent() {
                 ) : null}
               </div>
             </div>
+
+            {apiError ? (
+              <div
+                role="alert"
+                className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-200 bg-[var(--color-status-danger-bg)] px-4 py-2.5 text-xs font-medium text-[var(--color-status-danger)]"
+              >
+                <span>{apiError}</span>
+                <button
+                  type="button"
+                  onClick={() => setApiError(null)}
+                  className="cursor-pointer font-semibold underline"
+                >
+                  Dismiss
+                </button>
+              </div>
+            ) : null}
 
             {!canEdit ? (
               <div className="mt-4 rounded-xl border border-emerald-200 bg-[var(--color-brand-tint)]/70 px-4 py-2.5 text-xs text-[var(--color-brand-primary)]">
@@ -812,71 +966,45 @@ function EmployeeProfileContent() {
                     </dd>
                   </div>
                 </dl>
-                <p className="mt-4 text-xs text-[var(--color-text-muted)]">
-                  Soft-delete Deactivate &amp; Archive controls (FR-EMP-006, BR-006) are scheduled
-                  for Week 2 Thursday.
-                </p>
+                <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-[var(--color-border-default)] pt-4">
+                  <p className="text-xs text-[var(--color-text-muted)]">
+                    Soft-delete policy (BR-006): Records are deactivated or archived, never
+                    permanently deleted.
+                  </p>
+                  {canEdit ? (
+                    <button
+                      type="button"
+                      onClick={() => setIsArchiveModalOpen(true)}
+                      className="cursor-pointer rounded-lg border border-[var(--color-border-strong)] bg-white px-3 py-1.5 text-xs font-semibold text-[var(--color-text-primary)] transition-colors hover:border-red-200 hover:bg-[var(--color-status-danger-bg)]/60 hover:text-[var(--color-status-danger)]"
+                    >
+                      {employee.status === "Deactivated" || employee.status === "Archived"
+                        ? "Restore / Change Status"
+                        : "Deactivate / Archive"}
+                    </button>
+                  ) : null}
+                </div>
               </section>
             )
           ) : null}
 
           {/* Tab: Documents */}
           {activeTab === "documents" ? (
-            <section className="space-y-4 rounded-2xl border border-[var(--color-border-default)] bg-white p-6 shadow-xs">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <h2 className="text-sm font-bold text-[#00302A]">Employee Documents Vault</h2>
-                  <p className="mt-0.5 text-xs text-[var(--color-text-muted)]">
-                    Secure file upload &amp; retrieval workflow scheduled for Week 2 Thursday
-                    (FR-EMP-007).
-                  </p>
-                </div>
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-[var(--color-status-warning-bg)] px-3 py-1 text-[11px] font-semibold text-[var(--color-status-warning)]">
-                  Restricted HR Access · BR-009
-                </span>
+            <section className="rounded-2xl border border-[var(--color-border-default)] bg-white p-6 shadow-xs">
+              <div className="mb-4">
+                <h2 className="text-sm font-bold text-[#00302A]">Employee Documents Vault</h2>
+                <p className="mt-0.5 text-xs text-[var(--color-text-muted)]">
+                  Upload and manage restricted employee files with type and size validation
+                  (FR-EMP-007).
+                </p>
               </div>
-
-              {docs.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-[var(--color-border-strong)] bg-[var(--color-bg-canvas)] px-6 py-10 text-center text-xs text-[var(--color-text-muted)]">
-                  No documents have been uploaded for {employee.fullName} yet.
-                </div>
-              ) : (
-                <div className="divide-y divide-[var(--color-border-default)] rounded-xl border border-[var(--color-border-default)]">
-                  {docs.map((doc) => (
-                    <div
-                      key={doc.documentId}
-                      className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5"
-                    >
-                      <div className="flex min-w-0 items-center gap-3">
-                        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--color-brand-tint)] text-[var(--color-brand-primary)]">
-                          <svg
-                            className="h-4 w-4"
-                            viewBox="0 0 24 24"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeWidth="2"
-                            aria-hidden="true"
-                          >
-                            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-                            <polyline points="14 2 14 8 20 8" />
-                          </svg>
-                        </span>
-                        <div className="min-w-0">
-                          <p className="truncate text-sm font-semibold text-[var(--color-text-primary)]">
-                            {doc.fileName}
-                          </p>
-                          <p className="text-xs text-[var(--color-text-muted)]">
-                            Uploaded {doc.uploadedAt} by {doc.uploadedBy}
-                          </p>
-                        </div>
-                      </div>
-                      <span className="rounded-md border border-emerald-200 bg-[var(--color-brand-tint)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--color-brand-primary)]">
-                        {doc.documentType}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
+              <EmployeeDocumentsPanel
+                employee={employee}
+                documents={docs}
+                canManage={canEdit}
+                isUploading={isUploadingDoc}
+                onUpload={handleUploadDocument}
+                onRemove={handleRemoveDocument}
+              />
             </section>
           ) : null}
 
@@ -931,6 +1059,13 @@ function EmployeeProfileContent() {
               )}
             </section>
           ) : null}
+
+          <ArchiveEmployeeModal
+            employee={isArchiveModalOpen ? employee : null}
+            isSubmitting={isMutating}
+            onClose={() => setIsArchiveModalOpen(false)}
+            onConfirm={handleConfirmStatusChange}
+          />
 
           {toastMessage ? (
             <div

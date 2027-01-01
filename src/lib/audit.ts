@@ -14,7 +14,8 @@ export type EmployeeAuditAction =
   | "EMPLOYEE_SSO_LINKED"
   | "EMPLOYEE_SSO_UNLINKED"
   | "EMPLOYEE_STATUS_CHANGED"
-  | "EMPLOYEE_DOCUMENT_ADDED";
+  | "EMPLOYEE_DOCUMENT_ADDED"
+  | "EMPLOYEE_DOCUMENT_REMOVED";
 
 export type HrmsAuditAction = AdminAuditAction | EmployeeAuditAction;
 

@@ -12,6 +12,7 @@ import {
 import { useAuth } from "@/lib/auth-context";
 import { HRMS_ROUTES } from "@/lib/routes";
 import { AddEmployeeModal } from "@/modules/employees/AddEmployeeModal";
+import { ArchiveEmployeeModal } from "@/modules/employees/ArchiveEmployeeModal";
 import { EmployeeQuickDrawer } from "@/modules/employees/EmployeeQuickDrawer";
 import {
   EMPLOYEE_STATUS_OPTIONS,
@@ -21,6 +22,17 @@ import {
   type UniversityUserAccount,
 } from "@/modules/employees/employee-data";
 import { useEmployeeDirectory } from "@/modules/employees/employee-store";
+import {
+  createEmployeeApi,
+  deleteEmployeeDocumentApi,
+  EmployeeApiError,
+  fetchEmployees,
+  getEmployeeApiMode,
+  linkEmployeeSsoApi,
+  unlinkEmployeeSsoApi,
+  updateEmployeeStatusApi,
+  uploadEmployeeDocumentApi,
+} from "@/services/employee-api";
 import type { StaffCategory } from "@/types/contracts";
 
 type ViewMode = "list" | "grid";
@@ -87,9 +99,14 @@ export default function EmployeeDirectoryPage() {
   const {
     employees,
     auditEvents,
+    documentsByEmployee,
     addEmployeeRecord,
+    changeEmployeeStatus,
     linkEmployeeSsoAccount,
     unlinkEmployeeSsoAccount,
+    addEmployeeDocument,
+    removeEmployeeDocument,
+    replaceEmployeesFromApi,
   } = useEmployeeDirectory();
   const [viewMode, setViewMode] = React.useState<ViewMode>("list");
   const [searchQuery, setSearchQuery] = React.useState("");
@@ -101,6 +118,14 @@ export default function EmployeeDirectoryPage() {
   const [statusFilter, setStatusFilter] = React.useState<StatusFilter>("All");
   const [isAddModalOpen, setIsAddModalOpen] = React.useState(false);
   const [selectedEmployeeId, setSelectedEmployeeId] = React.useState<string | null>(null);
+  const [archivingEmployee, setArchivingEmployee] = React.useState<EmployeeDirectoryRecord | null>(
+    null
+  );
+  const [isSyncing, setIsSyncing] = React.useState(false);
+  const [isMutating, setIsMutating] = React.useState(false);
+  const [isUploadingDoc, setIsUploadingDoc] = React.useState(false);
+  const [apiError, setApiError] = React.useState<string | null>(null);
+  const [apiMode] = React.useState(() => getEmployeeApiMode());
   const [toastMessage, setToastMessage] = React.useState<string | null>(null);
 
   React.useEffect(() => {
@@ -262,34 +287,149 @@ export default function EmployeeDirectoryPage() {
     setToastMessage(`Exported ${filteredEmployees.length} employee records to CSV`);
   };
 
-  const handleCreateEmployee = (newEmployee: EmployeeDirectoryRecord) => {
-    addEmployeeRecord(newEmployee, user);
-    setToastMessage(
-      `Created ${newEmployee.fullName} (${newEmployee.employeeId}) — ${newEmployee.status}`
-    );
+  const handleSyncEmployees = async () => {
+    setIsSyncing(true);
+    setApiError(null);
+    try {
+      const result = await fetchEmployees({ simulateDelayMs: 260 });
+      if (result.items) {
+        replaceEmployeesFromApi(result.items);
+        setToastMessage(`Synced ${result.items.length} employees from live HRMS API`);
+      } else {
+        setToastMessage(`Directory synced (${employees.length} records · staging mock mode)`);
+      }
+    } catch (error) {
+      setApiError(
+        error instanceof EmployeeApiError
+          ? error.message
+          : "Unable to sync employee directory right now. Please retry."
+      );
+    } finally {
+      setIsSyncing(false);
+    }
   };
 
-  const handleLinkSso = (
+  const handleCreateEmployee = async (newEmployee: EmployeeDirectoryRecord) => {
+    setApiError(null);
+    try {
+      await createEmployeeApi(newEmployee);
+      addEmployeeRecord(newEmployee, user);
+      setToastMessage(
+        `Created ${newEmployee.fullName} (${newEmployee.employeeId}) — ${newEmployee.status}`
+      );
+    } catch (error) {
+      setApiError(
+        error instanceof EmployeeApiError
+          ? error.message
+          : "Failed to create employee profile."
+      );
+    }
+  };
+
+  const handleLinkSso = async (
     employeeId: string,
     account: UniversityUserAccount,
     activateIfPending: boolean
   ) => {
     const target = employees.find((e) => e.employeeId === employeeId);
-    linkEmployeeSsoAccount(employeeId, account, activateIfPending, user);
-    if (target) {
-      setToastMessage(
-        `Linked ${target.fullName} to sso:${account.email}${
-          activateIfPending && target.status === "Pending" ? " (Pending → Active)" : ""
-        }`
+    setApiError(null);
+    try {
+      await linkEmployeeSsoApi(employeeId, account.userId);
+      linkEmployeeSsoAccount(employeeId, account, activateIfPending, user);
+      if (target) {
+        setToastMessage(
+          `Linked ${target.fullName} to sso:${account.email}${
+            activateIfPending && target.status === "Pending" ? " (Pending → Active)" : ""
+          }`
+        );
+      }
+    } catch (error) {
+      setApiError(
+        error instanceof EmployeeApiError
+          ? error.message
+          : "Failed to link university SSO account."
       );
     }
   };
 
-  const handleUnlinkSso = (employeeId: string) => {
+  const handleUnlinkSso = async (employeeId: string) => {
     const target = employees.find((e) => e.employeeId === employeeId);
-    unlinkEmployeeSsoAccount(employeeId, user);
-    if (target) {
-      setToastMessage(`Unlinked university SSO account from ${target.fullName}`);
+    setApiError(null);
+    try {
+      await unlinkEmployeeSsoApi(employeeId);
+      unlinkEmployeeSsoAccount(employeeId, user);
+      if (target) {
+        setToastMessage(`Unlinked university SSO account from ${target.fullName}`);
+      }
+    } catch (error) {
+      setApiError(
+        error instanceof EmployeeApiError
+          ? error.message
+          : "Failed to unlink university SSO account."
+      );
+    }
+  };
+
+  const handleUploadDocument = async (
+    employeeId: string,
+    payload: { fileName: string; documentType: string }
+  ) => {
+    setIsUploadingDoc(true);
+    setApiError(null);
+    try {
+      await uploadEmployeeDocumentApi(employeeId, payload.fileName, payload.documentType);
+      addEmployeeDocument(employeeId, payload, user);
+      setToastMessage(`Uploaded "${payload.fileName}" (${payload.documentType})`);
+    } catch (error) {
+      setApiError(
+        error instanceof EmployeeApiError
+          ? error.message
+          : "Failed to upload employee document."
+      );
+    } finally {
+      setIsUploadingDoc(false);
+    }
+  };
+
+  const handleRemoveDocument = async (employeeId: string, documentId: string) => {
+    setApiError(null);
+    try {
+      await deleteEmployeeDocumentApi(employeeId, documentId);
+      removeEmployeeDocument(employeeId, documentId, user);
+      setToastMessage("Removed employee document from vault");
+    } catch (error) {
+      setApiError(
+        error instanceof EmployeeApiError
+          ? error.message
+          : "Failed to remove employee document."
+      );
+    }
+  };
+
+  const handleConfirmStatusChange = async (
+    employeeId: string,
+    nextStatus: "Active" | "Deactivated" | "Archived",
+    reason: string,
+    unlinkSso: boolean
+  ) => {
+    const target = employees.find((e) => e.employeeId === employeeId);
+    setIsMutating(true);
+    setApiError(null);
+    try {
+      await updateEmployeeStatusApi(employeeId, nextStatus, reason);
+      changeEmployeeStatus(employeeId, nextStatus, reason, unlinkSso, user);
+      setArchivingEmployee(null);
+      if (target) {
+        setToastMessage(`Updated ${target.fullName} status to ${nextStatus}`);
+      }
+    } catch (error) {
+      setApiError(
+        error instanceof EmployeeApiError
+          ? error.message
+          : "Failed to update employee status."
+      );
+    } finally {
+      setIsMutating(false);
     }
   };
 
@@ -449,6 +589,32 @@ export default function EmployeeDirectoryPage() {
           </div>
         </div>
 
+        {/* API Error Banner */}
+        {apiError ? (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-200 bg-[var(--color-status-danger-bg)] px-4 py-3 text-xs font-medium text-[var(--color-status-danger)]"
+          >
+            <span>{apiError}</span>
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => void handleSyncEmployees()}
+                className="cursor-pointer font-semibold underline"
+              >
+                Retry Sync
+              </button>
+              <button
+                type="button"
+                onClick={() => setApiError(null)}
+                className="cursor-pointer opacity-80 hover:opacity-100"
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+        ) : null}
+
         {/* Scoped Banner for Department Head */}
         {isDepartmentHeadOnly ? (
           <div className="flex items-start gap-3 rounded-xl border border-emerald-200 bg-[var(--color-brand-tint)] px-4 py-3 text-xs text-[var(--color-brand-primary)]">
@@ -607,6 +773,29 @@ export default function EmployeeDirectoryPage() {
               </div>
 
               <div className="flex flex-wrap items-center gap-2.5">
+                <span className="hidden rounded-full border border-[var(--color-border-default)] bg-[var(--color-bg-canvas)] px-2.5 py-1 font-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--color-text-muted)] sm:inline-flex">
+                  {apiMode === "live" ? "Live API" : "Staging Mock"}
+                </span>
+                <button
+                  type="button"
+                  disabled={isSyncing}
+                  onClick={() => void handleSyncEmployees()}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--color-border-default)] bg-white px-2.5 py-1.5 text-xs font-semibold text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--color-bg-muted)] hover:text-[#00302A] disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  <svg
+                    className={["h-3.5 w-3.5", isSyncing ? "animate-spin" : ""].join(" ")}
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2.1"
+                    aria-hidden="true"
+                  >
+                    <polyline points="23 4 23 10 17 10" />
+                    <polyline points="1 20 1 14 7 14" />
+                    <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" />
+                  </svg>
+                  <span>{isSyncing ? "Syncing..." : "Sync"}</span>
+                </button>
                 <span className="text-xs font-medium text-[var(--color-text-muted)]">
                   <span className="font-semibold text-[var(--color-text-primary)]">
                     {filteredEmployees.length}
@@ -779,6 +968,8 @@ export default function EmployeeDirectoryPage() {
             columns={columns}
             getRowId={(emp) => emp.employeeId}
             searchable={false}
+            isLoading={isSyncing}
+            loadingRows={6}
             pageSize={10}
             pageSizeOptions={[5, 10, 25]}
             minWidthClassName="min-w-[860px]"
@@ -792,6 +983,37 @@ export default function EmployeeDirectoryPage() {
               ) : undefined
             }
           />
+        ) : isSyncing ? (
+          <section
+            aria-busy="true"
+            className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3"
+          >
+            {Array.from({ length: 6 }).map((_, idx) => (
+              <div
+                key={`grid-skeleton-${idx}`}
+                className="rounded-2xl border border-[var(--color-border-default)] bg-white p-5 shadow-xs"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <div className="h-10 w-10 animate-pulse rounded-xl bg-[var(--color-bg-muted)]" />
+                    <div className="space-y-1.5">
+                      <div className="h-3.5 w-28 animate-pulse rounded bg-[var(--color-bg-muted)]" />
+                      <div className="h-3 w-20 animate-pulse rounded bg-[var(--color-bg-muted)]" />
+                    </div>
+                  </div>
+                  <div className="h-5 w-14 animate-pulse rounded-full bg-[var(--color-bg-muted)]" />
+                </div>
+                <div className="mt-4 space-y-1.5">
+                  <div className="h-3.5 w-40 animate-pulse rounded bg-[var(--color-bg-muted)]" />
+                  <div className="h-3 w-48 animate-pulse rounded bg-[var(--color-bg-muted)]" />
+                </div>
+                <div className="mt-4 flex items-center justify-between border-t border-[var(--color-border-default)] pt-3">
+                  <div className="h-5 w-16 animate-pulse rounded bg-[var(--color-bg-muted)]" />
+                  <div className="h-4 w-20 animate-pulse rounded bg-[var(--color-bg-muted)]" />
+                </div>
+              </div>
+            ))}
+          </section>
         ) : filteredEmployees.length === 0 ? (
           <section className="rounded-2xl border border-[var(--color-border-default)] bg-white px-6 py-12 text-center shadow-xs">
             <div className="mx-auto flex max-w-sm flex-col items-center">
@@ -916,11 +1138,27 @@ export default function EmployeeDirectoryPage() {
         <EmployeeQuickDrawer
           employee={selectedEmployee}
           allEmployees={employees}
+          documents={
+            selectedEmployee
+              ? (documentsByEmployee[selectedEmployee.employeeId] ?? [])
+              : []
+          }
           auditEvents={auditEvents}
           canManage={canManageEmployees}
+          isUploadingDocument={isUploadingDoc}
           onClose={() => setSelectedEmployeeId(null)}
           onLinkSso={handleLinkSso}
           onUnlinkSso={handleUnlinkSso}
+          onUploadDocument={handleUploadDocument}
+          onRemoveDocument={handleRemoveDocument}
+          onRequestArchive={(emp) => setArchivingEmployee(emp)}
+        />
+
+        <ArchiveEmployeeModal
+          employee={archivingEmployee}
+          isSubmitting={isMutating}
+          onClose={() => setArchivingEmployee(null)}
+          onConfirm={handleConfirmStatusChange}
         />
 
         {toastMessage ? (

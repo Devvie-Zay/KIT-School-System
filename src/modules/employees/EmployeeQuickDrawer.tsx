@@ -4,11 +4,11 @@ import * as React from "react";
 import Link from "next/link";
 import { Button, StatusBadge } from "@/components/common";
 import { HRMS_ROUTES } from "@/lib/routes";
-import type { AuditLogEntry } from "@/types/contracts";
+import type { AuditLogEntry, EmployeeDocument } from "@/types/contracts";
 import { AccountLinkPanel } from "./AccountLinkPanel";
+import { EmployeeDocumentsPanel } from "./EmployeeDocumentsPanel";
 import {
   getEmployeeInitials,
-  INITIAL_EMPLOYEE_DOCUMENTS,
   type EmployeeDirectoryRecord,
   type UniversityUserAccount,
 } from "./employee-data";
@@ -18,8 +18,10 @@ type DrawerTab = "overview" | "documents" | "account" | "audit";
 interface EmployeeQuickDrawerProps {
   employee: EmployeeDirectoryRecord | null;
   allEmployees: EmployeeDirectoryRecord[];
+  documents: EmployeeDocument[];
   auditEvents: AuditLogEntry[];
   canManage: boolean;
+  isUploadingDocument?: boolean;
   onClose: () => void;
   onLinkSso: (
     employeeId: string,
@@ -27,16 +29,27 @@ interface EmployeeQuickDrawerProps {
     activateIfPending: boolean
   ) => void;
   onUnlinkSso: (employeeId: string) => void;
+  onUploadDocument?: (
+    employeeId: string,
+    payload: { fileName: string; documentType: string }
+  ) => void | Promise<void>;
+  onRemoveDocument?: (employeeId: string, documentId: string) => void | Promise<void>;
+  onRequestArchive?: (employee: EmployeeDirectoryRecord) => void;
 }
 
 function DrawerContent({
   employee,
   allEmployees,
+  documents,
   auditEvents,
   canManage,
+  isUploadingDocument = false,
   onClose,
   onLinkSso,
   onUnlinkSso,
+  onUploadDocument,
+  onRemoveDocument,
+  onRequestArchive,
 }: Omit<EmployeeQuickDrawerProps, "employee"> & { employee: EmployeeDirectoryRecord }) {
   const [activeTab, setActiveTab] = React.useState<DrawerTab>("overview");
 
@@ -48,7 +61,6 @@ function DrawerContent({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [onClose]);
 
-  const docs = INITIAL_EMPLOYEE_DOCUMENTS[employee.employeeId] ?? [];
   const employeeAudits = React.useMemo(
     () => auditEvents.filter((entry) => entry.targetId === employee.employeeId),
     [auditEvents, employee.employeeId]
@@ -56,7 +68,7 @@ function DrawerContent({
 
   const tabs: { id: DrawerTab; label: string }[] = [
     { id: "overview", label: "Overview" },
-    { id: "documents", label: `Documents (${docs.length})` },
+    { id: "documents", label: `Documents (${documents.length})` },
     { id: "account", label: "Account Link" },
     { id: "audit", label: "Audit Log" },
   ];
@@ -244,43 +256,21 @@ function DrawerContent({
           ) : null}
 
           {activeTab === "documents" ? (
-            <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-[var(--color-status-warning-bg)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--color-status-warning)]">
-                  Restricted HR Access · BR-009
-                </span>
-                <span className="text-xs text-[var(--color-text-muted)]">
-                  {docs.length} file{docs.length === 1 ? "" : "s"}
-                </span>
-              </div>
-              {docs.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-[var(--color-border-strong)] bg-[var(--color-bg-canvas)] p-6 text-center text-xs text-[var(--color-text-muted)]">
-                  No documents uploaded yet. Secure upload workflow is scheduled for Week 2
-                  Thursday (FR-EMP-007).
-                </div>
-              ) : (
-                <ul className="space-y-2.5">
-                  {docs.map((doc) => (
-                    <li
-                      key={doc.documentId}
-                      className="rounded-xl border border-[var(--color-border-default)] bg-white p-3.5"
-                    >
-                      <p className="truncate text-xs font-semibold text-[var(--color-text-primary)]">
-                        {doc.fileName}
-                      </p>
-                      <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--color-text-muted)]">
-                        <span className="rounded-md bg-[var(--color-brand-tint)] px-2 py-0.5 font-semibold text-[var(--color-brand-primary)]">
-                          {doc.documentType}
-                        </span>
-                        <span>
-                          {doc.uploadedAt} · by {doc.uploadedBy}
-                        </span>
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
+            <EmployeeDocumentsPanel
+              employee={employee}
+              documents={documents}
+              canManage={canManage && Boolean(onUploadDocument)}
+              compact
+              isUploading={isUploadingDocument}
+              onUpload={(payload) =>
+                onUploadDocument ? onUploadDocument(employee.employeeId, payload) : undefined
+              }
+              onRemove={
+                onRemoveDocument
+                  ? (documentId) => onRemoveDocument(employee.employeeId, documentId)
+                  : undefined
+              }
+            />
           ) : null}
 
           {activeTab === "account" ? (
@@ -326,11 +316,37 @@ function DrawerContent({
           ) : null}
         </div>
 
-        {/* Drawer Footer */}
-        <div className="flex items-center justify-between gap-3 border-t border-[var(--color-border-default)] bg-[var(--color-bg-canvas)] px-6 py-4">
-          <Button type="button" variant="secondary" onClick={onClose}>
-            Close
-          </Button>
+        {/* Drawer Footer (matching Figma) */}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--color-border-default)] bg-[var(--color-bg-canvas)] px-6 py-4">
+          {canManage && onRequestArchive ? (
+            <button
+              type="button"
+              onClick={() => onRequestArchive(employee)}
+              className="inline-flex min-h-[44px] cursor-pointer items-center justify-center gap-2 rounded-[var(--radius-md)] border border-[var(--color-border-strong)] bg-white px-3.5 text-xs font-semibold text-[var(--color-text-primary)] transition-colors hover:border-red-200 hover:bg-[var(--color-status-danger-bg)]/60 hover:text-[var(--color-status-danger)]"
+            >
+              <svg
+                className="h-3.5 w-3.5"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                aria-hidden="true"
+              >
+                <polyline points="3 6 5 6 21 6" />
+                <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+                <path d="M10 11v6M14 11v6" />
+              </svg>
+              <span>
+                {employee.status === "Deactivated" || employee.status === "Archived"
+                  ? "Restore / Status"
+                  : "Deactivate / Archive"}
+              </span>
+            </button>
+          ) : (
+            <Button type="button" variant="secondary" onClick={onClose}>
+              Close
+            </Button>
+          )}
           <Link
             href={`${HRMS_ROUTES.EMPLOYEES}/${employee.employeeId}`}
             onClick={onClose}
